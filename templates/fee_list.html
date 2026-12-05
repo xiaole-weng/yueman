@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>费用清单明细</title>
+<style>
+body{font-family:sans-serif;margin:20px;font-size:12px; background: #f4f4f4;}
+.table-container {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    overflow-x: auto; 
+    max-height: 80vh; 
+    overflow-y: auto; 
+    padding-top: 10px;
+}
+table{border-collapse:collapse; background: #fff; width: max-content;}
+th,td{border:1px solid #666;padding:4px;text-align:center; vertical-align: middle; white-space: nowrap; font-size: 0.85rem;}
+
+input[type=number]::-webkit-inner-spin-button, 
+input[type=number]::-webkit-outer-spin-button { 
+  -webkit-appearance: none; margin: 0; 
+}
+input[type=number] { -moz-appearance: textfield; }
+
+/* 所有输入框字体改为红色、加粗、加大 */
+.form-control{
+    width: 100%; 
+    padding: 4px 2px; 
+    text-align: center; 
+    box-sizing: border-box; 
+    border: 1px solid #ccc; 
+    border-radius: 2px;
+    font-size: 1rem;      
+    font-weight: bold;    
+    color: #FF0000;       
+}
+
+.auto-calc { font-weight: bold; color: #333; width: 60px; }
+.flash-success{color:green;} .flash-error{color:red;}
+.nav-tabs { margin-bottom: 20px; }
+.nav-tabs a { margin-right: 15px; font-size: 14px; text-decoration: none; color: #1F4E78;}
+.nav-tabs a.active { font-weight: bold; text-decoration: underline; }
+
+.header-green { background-color: #00B050; color: white; font-size: 24px; text-align: center; font-weight: bold; letter-spacing: 2px;}
+.header-default { background-color: #fff; color: #333; font-weight: bold;}
+.right-panel th, .right-panel td { border: 1px solid #333;}
+
+thead th, thead td { position: sticky; z-index: 10; }
+thead tr:nth-child(1) th, thead tr:nth-child(1) td { top: 0; z-index: 15;}
+thead tr:nth-child(2) th, thead tr:nth-child(2) td { top: 54px; z-index: 14;} 
+thead tr:nth-child(3) th, thead tr:nth-child(3) td { top: 84px; z-index: 13;} 
+
+.sticky-col { position: sticky; left: 0; background-color: #f9f9f9; z-index: 11; border-right: 2px solid #666; width: 50px;}
+.header-input { width: 100%; border: none; background: transparent; font-weight: bold; text-align: center; font-size: 14px; outline: none; cursor: text;}
+.header-input::placeholder { opacity: 1; }
+
+.btn-del {background:#d9534f; color:#fff; border:none; padding:4px 8px; border-radius:3px; cursor:pointer; margin-top:2px;}
+.btn-save {background:#1F4E78; color:#fff; border:none; padding:4px 8px; border-radius:3px; cursor:pointer; width: 100%; margin-bottom: 4px; font-weight: bold;}
+.btn-clear {background:#f0ad4e; color:#fff; border:none; padding:4px 8px; border-radius:3px; cursor:pointer; width: 100%; font-weight: bold;}
+
+/* 备注框：红色字加粗 */
+.remark-input {
+    font-size: 1rem; 
+    font-weight: bold; 
+    color: #FF0000;
+    padding: 8px; 
+    width: 100%;
+}
+</style></head>
+<body>
+
+<div class="nav-tabs">
+    <a href="{{ url_for('dashboard') }}">📊 月满表数据</a>
+    <a href="{{ url_for('fee_list') }}" class="active">💰 费用清单明细</a>
+    <span style="float:right;">当前用户：<b>{{ current_user.username }}</b> | <a href="{{ url_for('logout') }}">退出</a></span>
+</div>
+
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% for cat, msg in messages %}<p class="flash-{{ cat }}">{{ msg }}</p>{% endfor %}
+{% endwith %}
+
+{% if is_admin %}
+<div style="background:#fff; padding:10px; margin-bottom:20px; border-radius:5px; border:1px solid #ccc;">
+    <form method="post" action="{{ url_for('save_header') }}" style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:0;">
+        <b>⚙️ 修改表头：</b>
+        <select name="key" required style="padding:4px;">
+            <option value="last_principal">上月总本金填写处</option>
+            <option value="last_hand">上月手头填写处</option>
+            <option value="total_principal">总本金</option>
+            <option value="total_profit">总利润</option>
+            <option value="total_comm">总佣金</option>
+            <option value="total_exp">总费用</option>
+            <option value="total_over">总逾期</option>
+            <option value="pure_profit">纯利润</option>
+            <option value="daily_payout">当天总支出</option>
+            <option value="daily_income">当天收款(父级)</option>
+            <option value="daily_income_sum">当天收款-合计</option>
+            <option value="daily_income_principal">当天收款-本金</option>
+            <option value="daily_income_profit">当天收款-利润</option>
+            <option value="hand">手头</option>
+            <option value="daily_principal">当天本金</option>
+            <option value="daily_comm">当天佣金</option>
+            <option value="daily_sublet">当天复租</option>
+            <option value="daily_exp">当天费用</option>
+            <option value="daily_over">当天逾期</option>
+            <option value="action">操作</option>
+        </select>
+        <input type="text" name="text" placeholder="新文字(留空默认)" style="padding:4px;">
+
+        <label>字色:
+            <select name="color" style="padding:4px;">
+                <option value="#FF0000">红</option>
+                <option value="#000000" selected>黑</option>
+                <option value="#FFFFFF">白</option>
+                <option value="#0070C0">蓝</option>
+                <option value="#00B050">绿</option>
+                <option value="#FFC000">橙</option>
+            </select>
+        </label>
+
+        <label>底色:
+            <select name="bg_color" style="padding:4px;">
+                <option value="#FFFFFF" selected>白</option>
+                <option value="#FFFF00">黄</option>
+                <option value="#00B050">绿</option>
+                <option value="#0070C0">蓝</option>
+                <option value="#FF0000">红</option>
+                <option value="#D9D9D9">灰</option>
+                <option value="#FFF2CC">浅黄</option>
+                <option value="#E2EFDA">浅绿</option>
+                <option value="#DDEBF7">浅蓝</option>
+                <option value="#FCE4D6">浅橙</option>
+            </select>
+        </label>
+
+        <button type="submit" style="background:#1F4E78; color:#fff; border:none; padding:5px 15px; border-radius:3px; cursor:pointer;">应用样式</button>
+    </form>
+</div>
+{% endif %}
+
+<div style="background:#eef; padding:10px; margin-bottom:20px; border-radius:5px; display:flex; justify-content:space-between; align-items:center;">
+    <form method="get" action="{{ url_for('fee_list') }}" style="display:flex; align-items:center; margin:0;">
+        <b>选择时间：</b>
+        <input type="number" name="year" value="{{ year }}" style="width:70px; padding:4px;"> 年
+        <select name="month" style="padding:4px; margin:0 10px 0 5px;">
+            {% for m in range(1, 13) %}
+            <option value="{{ m }}" {% if m == month %}selected{% endif %}>{{ m }}</option>
+            {% endfor %}
+        </select> 月
+        
+        {% if is_admin %}
+        &nbsp;&nbsp;|&nbsp;&nbsp;
+        <b>选择用户：</b>
+        <select name="user" style="padding:4px;">
+            <option value="all" {% if selected_user == 'all' %}selected{% endif %}>-- 全部用户 --</option>
+            {% for u in users %}
+            <option value="{{ u.username }}" {% if selected_user == u.username %}selected{% endif %}>{{ u.username }}</option>
+            {% endfor %}
+        </select>
+        {% endif %}
+        <button type="submit" style="margin-left:10px; padding:4px 10px;">查询</button>
+    </form>
+
+    {% if is_admin %}
+    <form method="post" action="{{ url_for('delete_month_fee', year=year, month=month, owner=(selected_user if selected_user != 'all' else current_user.username)) }}" onsubmit="return confirm('警告：确定要彻底清空该用户在 {{ month }} 月的整表数据吗？此操作不可恢复！');" style="margin:0;">
+        <button type="submit" class="btn-del">🗑️ 清空当前月表格</button>
+    </form>
+    {% endif %}
+</div>
+
+<div class="table-container">
+
+    <table>
+        <thead>
+            <tr>
+                <td class="header-green sticky-header" colspan="20" style="height: 50px;">
+                    {{ year }}年{{ month }}月份清单
+                </td>
+            </tr>
+            <tr>
+                <th class="header-default sticky-col" rowspan="2">日期</th>
+                
+                {% set h_lp = config.get('last_principal') %}
+                <th rowspan="1" style="padding: 0; background-color: {{ h_lp.bg_color if h_lp and h_lp.bg_color else '#fff' }}; width: 70px;">
+                    <input type="number" class="header-input" placeholder="{{ h_lp.text if h_lp and h_lp.text else '上月总本金填写处' }}" style="color: {{ h_lp.color if h_lp and h_lp.color else '#FF0000' }};" id="global-last-principal" value="{{ global_last_principal }}">
+                </th>
+                
+                {% set h_profit = config.get('total_profit') %}
+                <th rowspan="2" style="background-color: {{ h_profit.bg_color if h_profit and h_profit.bg_color else '#FFFF00' }}; color: {{ h_profit.color if h_profit and h_profit.color else '#000' }}; width: 60px;">
+                    {{ h_profit.text if h_profit and h_profit.text else '总利润' }}
+                </th>
+                
+                {% set h_comm = config.get('total_comm') %}
+                <th rowspan="2" style="background-color: {{ h_comm.bg_color if h_comm and h_comm.bg_color else '#FFFF00' }}; color: {{ h_comm.color if h_comm and h_comm.color else '#000' }}; width: 60px;">
+                    {{ h_comm.text if h_comm and h_comm.text else '总佣金' }}
+                </th>
+                
+                {% set h_exp = config.get('total_exp') %}
+                <th rowspan="2" style="background-color: {{ h_exp.bg_color if h_exp and h_exp.bg_color else '#FFFF00' }}; color: {{ h_exp.color if h_exp and h_exp.color else '#000' }}; width: 60px;">
+                    {{ h_exp.text if h_exp and h_exp.text else '总费用' }}
+                </th>
+                
+                {% set h_over = config.get('total_over') %}
+                <th rowspan="2" style="background-color: {{ h_over.bg_color if h_over and h_over.bg_color else '#FFFF00' }}; color: {{ h_over.color if h_over and h_over.color else '#000' }}; width: 60px;">
+                    {{ h_over.text if h_over and h_over.text else '总逾期' }}
+                </th>
+                
+                {% set h_pure = config.get('pure_profit') %}
+                <th rowspan="2" style="background-color: {{ h_pure.bg_color if h_pure and h_pure.bg_color else '#FFFF00' }}; color: {{ h_pure.color if h_pure and h_pure.color else '#000' }}; width: 60px;">
+                    {{ h_pure.text if h_pure and h_pure.text else '纯利润' }}
+                </th>
+                
+                {% set h_payout = config.get('daily_payout') %}
+                <th rowspan="2" style="background-color: {{ h_payout.bg_color if h_payout and h_payout.bg_color else '#fff' }}; color: {{ h_payout.color if h_payout and h_payout.color else '#333' }}; width: 70px;">
+                    {{ h_payout.text if h_payout and h_payout.text else '当天总支出' }}
+                </th>
+                
+                {% set h_di = config.get('daily_income') %}
+                <th colspan="3" style="background-color: {{ h_di.bg_color if h_di and h_di.bg_color else '#0070C0' }}; color: {{ h_di.color if h_di and h_di.color else '#fff' }}; font-weight: bold;">
+                    {{ h_di.text if h_di and h_di.text else '当天收款' }}
+                </th>
+                
+                {% set h_lh = config.get('last_hand') %}
+                <th rowspan="1" style="padding: 0; background-color: {{ h_lh.bg_color if h_lh and h_lh.bg_color else '#fff' }}; width: 70px;">
+                    <input type="number" class="header-input" placeholder="{{ h_lh.text if h_lh and h_lh.text else '上月手头填写处' }}" style="color: {{ h_lh.color if h_lh and h_lh.color else '#FF0000' }};" id="global-last-hand" value="{{ global_last_hand }}">
+                </th>
+                
+                {% set h_dp = config.get('daily_principal') %}
+                <th rowspan="2" style="background-color: {{ h_dp.bg_color if h_dp and h_dp.bg_color else '#fff' }}; color: {{ h_dp.color if h_dp and h_dp.color else '#333' }}; width: 70px;">
+                    {{ h_dp.text if h_dp and h_dp.text else '当天本金' }}
+                </th>
+                
+                {% set h_dc = config.get('daily_comm') %}
+                <th rowspan="2" style="background-color: {{ h_dc.bg_color if h_dc and h_dc.bg_color else '#fff' }}; color: {{ h_dc.color if h_dc and h_dc.color else '#333' }}; width: 70px;">
+                    {{ h_dc.text if h_dc and h_dc.text else '当天佣金' }}
+                </th>
+                
+                {% set h_ds = config.get('daily_sublet') %}
+                <th rowspan="2" style="background-color: {{ h_ds.bg_color if h_ds and h_ds.bg_color else '#fff' }}; color: {{ h_ds.color if h_ds and h_ds.color else '#333' }}; width: 70px;">
+                    {{ h_ds.text if h_ds and h_ds.text else '当天复租' }}
+                </th>
+                
+                {% set h_de = config.get('daily_exp') %}
+                <th rowspan="2" style="background-color: {{ h_de.bg_color if h_de and h_de.bg_color else '#fff' }}; color: {{ h_de.color if h_de and h_de.color else '#333' }}; width: 70px;">
+                    {{ h_de.text if h_de and h_de.text else '当天费用' }}
+                </th>
+                
+                {% set h_do = config.get('daily_over') %}
+                <th rowspan="2" style="background-color: {{ h_do.bg_color if h_do and h_do.bg_color else '#fff' }}; color: {{ h_do.color if h_do and h_do.color else '#333' }}; width: 70px;">
+                    {{ h_do.text if h_do and h_do.text else '当天逾期' }}
+                </th>
+                
+                {% set h_action = config.get('action') %}
+                <th rowspan="2" style="background-color: {{ h_action.bg_color if h_action and h_action.bg_color else '#fff' }}; color: {{ h_action.color if h_action and h_action.color else '#333' }}; width: 70px;">
+                    {{ h_action.text if h_action and h_action.text else '操作' }}
+                </th>
+            </tr>
+            <tr>
+                {% set h_total_p = config.get('total_principal') %}
+                <th style="background-color: {{ h_total_p.bg_color if h_total_p and h_total_p.bg_color else '#fff' }}; color: {{ h_total_p.color if h_total_p and h_total_p.color else '#000' }};">
+                    {{ h_total_p.text if h_total_p and h_total_p.text else '总本金' }}
+                </th>
+                
+                {% set h_dis = config.get('daily_income_sum') %}
+                <th style="width: 60px; background-color: {{ h_dis.bg_color if h_dis and h_dis.bg_color else '#0070C0' }}; color: {{ h_dis.color if h_dis and h_dis.color else '#fff' }};">
+                    {{ h_dis.text if h_dis and h_dis.text else '合计' }}
+                </th>
+                
+                {% set h_dip = config.get('daily_income_principal') %}
+                <th style="width: 60px; background-color: {{ h_dip.bg_color if h_dip and h_dip.bg_color else '#0070C0' }}; color: {{ h_dip.color if h_dip and h_dip.color else '#fff' }};">
+                    {{ h_dip.text if h_dip and h_dip.text else '本金' }}
+                </th>
+                
+                {% set h_dif = config.get('daily_income_profit') %}
+                <th style="width: 60px; background-color: {{ h_dif.bg_color if h_dif and h_dif.bg_color else '#0070C0' }}; color: {{ h_dif.color if h_dif and h_dif.color else '#fff' }};">
+                    {{ h_dif.text if h_dif and h_dif.text else '利润' }}
+                </th>
+                
+                {% set h_hand = config.get('hand') %}
+                <th style="background-color: {{ h_hand.bg_color if h_hand and h_hand.bg_color else '#fff' }}; color: {{ h_hand.color if h_hand and h_hand.color else '#000' }};">
+                    {{ h_hand.text if h_hand and h_hand.text else '手头' }}
+                </th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for day in range(1, days_in_month + 1) %}
+                {% set date_str = "%s-%02d"|format(month_str, day) %}
+                {% set rec = record_dict.get(date_str) %}
+                <tr>
+                    <form method="post" action="{{ url_for('save_fee') }}">
+                        <input type="hidden" name="date" value="{{ date_str }}">
+                        <input type="hidden" name="owner" value="{{ selected_user if selected_user != 'all' else current_user.username }}">
+                        
+                        <input type="hidden" class="inp-last-principal" name="last_month_total_principal" value="{{ rec.last_month_total_principal|int if rec and rec.last_month_total_principal == rec.last_month_total_principal|int else (rec.last_month_total_principal if rec else '') }}">
+                        <input type="hidden" class="inp-last-hand" name="last_month_hand" value="{{ rec.last_month_hand|int if rec and rec.last_month_hand == rec.last_month_hand|int else (rec.last_month_hand if rec else '') }}">
+                        
+                        <td class="sticky-col">{{ month }}/{{ day }}</td>
+                        <td class="auto-calc out-total-principal"></td>
+                        
+                        <td class="auto-calc out-profit"></td>
+                        <td class="auto-calc out-comm"></td>
+                        <td class="auto-calc out-exp"></td>
+                        <td class="auto-calc out-over"></td>
+                        <td class="auto-calc out-pure-profit"></td>
+                        <td class="auto-calc out-daily-payout"></td>
+                        
+                        <td class="auto-calc out-daily-income-sum"></td>
+                        <td><input class="form-control inp-daily-income" name="daily_income" type="number" step="any" value="{{ rec.daily_income|int if rec and rec.daily_income == rec.daily_income|int else (rec.daily_income if rec else '') }}"></td>
+                        <td><input class="form-control inp-daily-profit" name="daily_profit" type="number" step="any" value="{{ rec.daily_profit|int if rec and rec.daily_profit == rec.daily_profit|int else (rec.daily_profit if rec else '') }}"></td>
+                        
+                        <td class="auto-calc out-hand"></td>
+                        
+                        <td><input class="form-control inp-daily-principal" name="daily_principal" type="number" step="any" value="{{ rec.daily_principal|int if rec and rec.daily_principal == rec.daily_principal|int else (rec.daily_principal if rec else '') }}"></td>
+                        <td><input class="form-control inp-daily-comm" name="daily_commission" type="number" step="any" value="{{ rec.daily_commission|int if rec and rec.daily_commission == rec.daily_commission|int else (rec.daily_commission if rec else '') }}"></td>
+                        <td><input class="form-control inp-daily-sublet" name="daily_sublet" type="number" step="any" value="{{ rec.daily_sublet|int if rec and rec.daily_sublet == rec.daily_sublet|int else (rec.daily_sublet if rec else '') }}"></td>
+                        <td><input class="form-control inp-daily-exp" name="daily_expense" type="number" step="any" value="{{ rec.daily_expense|int if rec and rec.daily_expense == rec.daily_expense|int else (rec.daily_expense if rec else '') }}"></td>
+                        <td><input class="form-control inp-daily-over" name="daily_overdue" type="number" step="any" value="{{ rec.daily_overdue|int if rec and rec.daily_overdue == rec.daily_overdue|int else (rec.daily_overdue if rec else '') }}"></td>
+                        
+                        <td>
+                            <input type="hidden" name="remark" value="{{ rec.remark if rec else '' }}">
+                            <button type="submit" class="btn-save">存</button>
+                        </td>
+                    </form>
+                </tr>
+            {% endfor %}
+            
+            <!-- 备注表单：默认6行高度，随内容自动撑开 -->
+            <tr>
+                <td colspan="20" style="text-align:left; padding:10px; background:#fff;">
+                    <form method="post" action="{{ url_for('save_remark') }}" style="margin:0; display:flex; align-items:flex-start;">
+                        <input type="hidden" name="owner" value="{{ selected_user if selected_user != 'all' else current_user.username }}">
+                        <input type="hidden" name="month_str" value="{{ month_str }}">
+                        
+                        <b style="font-size: 1.1rem; margin-right: 10px; margin-top: 8px;">备注：</b>
+                        
+                        <!-- 关键修改：rows="6"，并设置 overflow-y: auto -->
+                        <textarea id="month-remark" name="remark" class="remark-input" 
+                            style="flex:1; min-width: 80%; overflow-y: auto; resize:none; border:1px solid #ccc; border-radius:3px; padding:8px;"
+                            placeholder="在此填写当月总结或备注信息（可换行）..." rows="6">{{ month_remark }}</textarea>
+                        
+                        <button type="submit" style="margin-left:10px; padding:6px 15px; background:#1F4E78; color:#fff; border:none; border-radius:3px; cursor:pointer; font-size: 1rem; font-weight: bold; height: 40px;">保存备注</button>
+                    </form>
+                </td>
+            </tr>
+        </tbody>
+    </table>
+
+    <!-- 右侧日常明细 -->
+    <table class="right-panel" style="width: 300px; flex-shrink: 0; margin-top: 0;">
+        <thead>
+            <tr>
+                <td class="header-green" colspan="3" style="height: 50px; font-size: 18px;">
+                    日常费用明细
+                </td>
+            </tr>
+            <tr>
+                <td colspan="3" style="text-align:right; font-weight:bold; color:red; padding: 5px;">
+                    总合计：<span id="daily-total">0</span>
+                </td>
+            </tr>
+            <tr>
+                <th class="header-default" style="width:80px;">日期</th>
+                <th class="header-default">费用备注</th>
+                <th class="header-default" style="width:80px;">金额</th>
+            </tr>
+        </thead>
+        <tbody id="daily-tbody">
+            {% for day in range(1, days_in_month + 1) %}
+            {% set drec = daily_dict.get(day) %}
+            <tr>
+                <td><input type="text" class="form-control daily-date" style="width:100%;" placeholder="填写日期" value="{{ drec.date_text if drec else '' }}"></td>
+                <td><input type="text" class="form-control daily-note" style="width:100%; min-width: 120px;" placeholder="备注" value="{{ drec.note if drec else '' }}"></td>
+                <td><input type="number" class="form-control daily-amount" step="any" style="width:100%;" placeholder="金额" value="{{ drec.amount|int if drec and drec.amount == drec.amount|int else (drec.amount if drec else '') }}"></td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const rows = document.querySelectorAll('table:first-of-type tbody tr');
+    const globalLastPrincipal = document.getElementById('global-last-principal');
+    const globalLastHand = document.getElementById('global-last-hand');
+
+    function getVal(el) {
+        if (!el) return null;
+        let val;
+        if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
+            val = el.value.trim();
+        } else {
+            val = el.textContent.trim();
+        }
+        return val === '' ? null : parseFloat(val);
+    }
+
+    function formatVal(v) {
+        if (v === null || v === undefined || isNaN(v)) return '';
+        let s = parseFloat(v.toFixed(4)).toString();
+        return s;
+    }
+
+    globalLastPrincipal.addEventListener('input', recalcAll);
+    globalLastHand.addEventListener('input', recalcAll);
+
+    function saveGlobalHeaders() {
+        const ownerStr = "{{ selected_user if selected_user != 'all' else current_user.username }}";
+        const monthStr = "{{ month_str }}";
+        fetch('/fee_list/save_globals', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                owner: ownerStr,
+                month_str: monthStr,
+                global_last_principal: globalLastPrincipal.value,
+                global_last_hand: globalLastHand.value
+            })
+        });
+    }
+    globalLastPrincipal.addEventListener('blur', saveGlobalHeaders);
+    globalLastHand.addEventListener('blur', saveGlobalHeaders);
+
+    function recalcAll() {
+        const g_principal = getVal(globalLastPrincipal);
+        const g_hand = getVal(globalLastHand);
+
+        rows.forEach((row, i) => {
+            if (!row.querySelector('form')) return;
+            const isFirst = (i === 0);
+
+            const curRow = row;
+            const prevRow = i > 0 ? rows[i-1] : null;
+
+            const M = getVal(curRow.querySelector('.inp-daily-principal'));
+            const N = getVal(curRow.querySelector('.inp-daily-comm'));
+            const O = getVal(curRow.querySelector('.inp-daily-sublet'));
+            const P = getVal(curRow.querySelector('.inp-daily-exp'));
+            const Q = getVal(curRow.querySelector('.inp-daily-over'));
+            const J = getVal(curRow.querySelector('.inp-daily-income'));
+            const K = getVal(curRow.querySelector('.inp-daily-profit'));
+
+            let prevB = null, prevC = null, prevD = null, prevE = null, prevF = null, prevL = null;
+            if (prevRow && prevRow.querySelector('form')) {
+                prevB = getVal(prevRow.querySelector('.out-total-principal'));
+                prevC = getVal(prevRow.querySelector('.out-profit'));
+                prevD = getVal(prevRow.querySelector('.out-comm'));
+                prevE = getVal(prevRow.querySelector('.out-exp'));
+                prevF = getVal(prevRow.querySelector('.out-over'));
+                prevL = getVal(prevRow.querySelector('.out-hand'));
+            }
+
+            let B = null, C = null, D = null, E = null, F = null, H = null, I = null, L = null;
+            let I_sum = null;
+
+            // 只要今天这行填了任何数据，就进行计算
+            const hasNoInput = (M === null && N === null && O === null && P === null && Q === null && J === null && K === null);
+
+            if (hasNoInput) {
+                B = C = D = E = F = H = I = L = I_sum = null;
+            } else {
+                // 1. 总本金
+                if (M !== null) {
+                    const baseB = isFirst ? (g_principal || 0) : (prevB || 0);
+                    B = baseB + M + (O || 0) - (J || 0) - (Q || 0);
+                }
+
+                // 2. 总利润
+                if (isFirst) {
+                    C = K !== null ? K : 0;
+                } else {
+                    if (K !== null || prevC !== null) C = (K || 0) + (prevC || 0);
+                }
+
+                // 3. 总佣金
+                if (isFirst) {
+                    D = N !== null ? N : 0;
+                } else {
+                    if (N !== null || prevD !== null) D = (N || 0) + (prevD || 0);
+                }
+
+                // 4. 总费用
+                if (isFirst) {
+                    E = P !== null ? P : 0;
+                } else {
+                    if (B !== null) E = (prevE || 0) + (P || 0);
+                }
+
+                // 5. 总逾期
+                if (isFirst) {
+                    F = Q !== null ? Q : 0;
+                } else {
+                    if (B !== null) F = (prevF || 0) + (Q || 0);
+                }
+
+                // 6. 纯利润 (基于 C, D, E, F 计算)
+                if (D !== null) {
+                    I = (C || 0) - (D || 0) - (E || 0) - (F || 0);
+                }
+
+                // 7. 当天总支出
+                if (M !== null) {
+                    H = (M || 0) + (N || 0) + (O || 0) + (P || 0);
+                }
+
+                // 8. 当天收款合计
+                if (isFirst) {
+                    if (J !== null) I_sum = (J || 0) + (K || 0);
+                } else {
+                    if (K !== null || I_sum !== null) I_sum = (J || 0) + (K || 0);
+                }
+
+                // 9. 手头
+                if (H !== null) {
+                    if (isFirst) {
+                        L = (g_hand || 0) + (J || 0) - H;
+                    } else {
+                        L = (prevL || 0) + (I_sum || 0) - H;
+                    }
+                }
+            }
+
+            function setOut(cls, val) {
+                const el = curRow.querySelector(cls);
+                el.textContent = formatVal(val);
+                el.setAttribute('data-val', val !== null ? val : '');
+            }
+
+            setOut('.out-total-principal', B);
+            setOut('.out-profit', C);
+            setOut('.out-comm', D);
+            setOut('.out-exp', E);
+            setOut('.out-over', F);
+            setOut('.out-pure-profit', I);
+            setOut('.out-daily-payout', H);
+            setOut('.out-daily-income-sum', I_sum);
+            setOut('.out-hand', L);
+
+            curRow.querySelector('.inp-last-principal').value = isFirst ? (g_principal || 0) : (prevB !== null ? prevB : '');
+            curRow.querySelector('.inp-last-hand').value = isFirst ? (g_hand || 0) : (prevL !== null ? prevL : '');
+        });
+    }
+
+    const inputs = document.querySelectorAll('table:first-of-type tbody input[type="number"]');
+    inputs.forEach(input => {
+        input.addEventListener('input', recalcAll);
+    });
+
+    recalcAll();
+
+    const dailyAmounts = document.querySelectorAll('.daily-amount');
+    const dailyTotalEl = document.getElementById('daily-total');
+    
+    function calcDailyTotal() {
+        let total = 0;
+        dailyAmounts.forEach(inp => {
+            const v = parseFloat(inp.value);
+            if (!isNaN(v)) total += v;
+        });
+        dailyTotalEl.textContent = formatVal(total);
+    }
+
+    function collectDailyData() {
+        const rows = [];
+        const tbody = document.getElementById('daily-tbody');
+        tbody.querySelectorAll('tr').forEach((tr, idx) => {
+            const date_text = tr.querySelector('.daily-date').value;
+            const note = tr.querySelector('.daily-note').value;
+            const amount = tr.querySelector('.daily-amount').value;
+            rows.push({
+                row_index: idx + 1,
+                date_text: date_text,
+                note: note,
+                amount: amount
+            });
+        });
+        return rows;
+    }
+
+    let saveTimeout = null;
+    function triggerSaveDaily() {
+        clearTimeout(saveTimeout);
+        saveTimeout = setTimeout(() => {
+            const ownerStr = "{{ selected_user if selected_user != 'all' else current_user.username }}";
+            const monthStr = "{{ month_str }}";
+            const rowsData = collectDailyData();
+            
+            fetch('/fee_list/save_daily', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    owner: ownerStr,
+                    month_str: monthStr,
+                    rows: rowsData
+                })
+            });
+        }, 800);
+    }
+
+    document.querySelectorAll('.daily-date, .daily-note').forEach(inp => {
+        inp.addEventListener('input', triggerSaveDaily);
+    });
+
+    dailyAmounts.forEach(inp => {
+        inp.addEventListener('input', function() {
+            calcDailyTotal();
+            triggerSaveDaily();
+        });
+    });
+
+    calcDailyTotal();
+
+    // =============== 备注框自动长高功能 ===============
+    const remarkTextarea = document.getElementById('month-remark');
+    if (remarkTextarea) {
+        // 延迟 50ms 确保 DOM 完全渲染完毕，获取初始高度
+        setTimeout(() => {
+            remarkTextarea.style.height = 'auto';
+            remarkTextarea.style.height = (remarkTextarea.scrollHeight) + 'px';
+        }, 50);
+
+        // 每次输入时自适应高度
+        remarkTextarea.addEventListener('input', function() {
+            this.style.height = 'auto';
+            this.style.height = (this.scrollHeight) + 'px';
+        });
+    }
+});
+</script>
+
+</body></html>
