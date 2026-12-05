@@ -10,7 +10,8 @@ class User(UserMixin, db.Model):
     id = db.Column(db.Integer, primary_key=True)
     username = db.Column(db.String(64), unique=True, nullable=False)
     password_hash = db.Column(db.String(256), nullable=False)
-    role = db.Column(db.String(20), default="user")
+    role = db.Column(db.String(20), default="user") # "admin" 或 "user"
+    is_super = db.Column(db.Boolean, default=False) # 是否超级管理员
 
     def set_password(self, password):
         self.password_hash = generate_password_hash(password)
@@ -64,3 +65,39 @@ class PriceRule(db.Model):
     category = db.Column(db.String(64), nullable=False)
     price = db.Column(db.Float, default=0)
     __table_args__ = (db.UniqueConstraint("agent", "category", name="uq_agent_category"),)
+
+class FeeRecord(db.Model):
+    __tablename__ = "fee_records"
+    id = db.Column(db.Integer, primary_key=True)
+    owner = db.Column(db.String(64), nullable=False)
+    date = db.Column(db.String(10), nullable=False)
+    total_principal = db.Column(db.Float, default=0.0)
+    last_month_total_principal = db.Column(db.Float, default=0.0)
+    last_month_hand = db.Column(db.Float, default=0.0)
+    daily_principal = db.Column(db.Float, default=0.0)
+    daily_commission = db.Column(db.Float, default=0.0)
+    daily_sublet = db.Column(db.Float, default=0.0)
+    daily_expense = db.Column(db.Float, default=0.0)
+    daily_overdue = db.Column(db.Float, default=0.0)
+    daily_income = db.Column(db.Float, default=0.0)
+    daily_profit = db.Column(db.Float, default=0.0)
+    remark = db.Column(db.String(200), default="")
+
+class HeaderSetting(db.Model):
+    __tablename__ = "header_settings"
+    key = db.Column(db.String(64), primary_key=True)
+    text = db.Column(db.String(128), nullable=True) 
+    color = db.Column(db.String(32), nullable=True) 
+    bg_color = db.Column(db.String(32), nullable=True)
+
+class DailyExpense(db.Model):
+    __tablename__ = "daily_expenses"
+    id = db.Column(db.Integer, primary_key=True)
+    owner = db.Column(db.String(64), nullable=False)
+    month_str = db.Column(db.String(7), nullable=False)
+    row_index = db.Column(db.Integer, nullable=False)
+    date_text = db.Column(db.String(20), default="")
+    note = db.Column(db.String(100), default="")
+    amount = db.Column(db.Float, default=0.0)
+
+    __table_args__ = (db.UniqueConstraint("owner", "month_str", "row_index", name="uq_owner_month_row"),)
