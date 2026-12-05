@@ -15,6 +15,27 @@ button{padding:4px 8px;cursor:pointer;}
 {% with messages = get_flashed_messages(with_categories=true) %}
   {% for cat, msg in messages %}<p class="flash-{{ cat }}">{{ msg }}</p>{% endfor %}
 {% endwith %}
+<!-- 一键同步表单 -->
+<div style="background:#eef; padding:15px; margin-bottom:20px; border-radius:5px; border:1px solid #ccc;">
+    <h3>⚡ 一键同步所有中介价格</h3>
+    <form method="post" action="{{ url_for('sync_prices') }}" style="display:flex; align-items:center; gap:10px;">
+        <span>选择类别：</span>
+        <select name="sync_category" required style="padding:6px; font-size:14px;">
+            <option value="">-- 请选择 --</option>
+            {% for c in categories %}
+                <option value="{{ c }}">{{ c }}</option>
+            {% endfor %}
+        </select>
+        
+        <span>统一设置为：</span>
+        <input name="sync_price" type="number" step="0.01" value="0" required style="padding:6px; width:100px; font-size:14px;">
+        <span>元</span>
+        
+        <button type="submit" style="background:#28a745; color:#fff; border:none; padding:8px 15px; border-radius:3px; cursor:pointer;" onclick="return confirm('确定要覆盖所有中介在这个类别的价格吗？');">
+            立即一键同步
+        </button>
+    </form>
+</div>
 <table>
 <tr><th>中介</th>{% for c in categories %}<th>{{ c }}</th>{% endfor %}</tr>
 {% for a in agents %}
