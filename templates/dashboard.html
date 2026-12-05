@@ -12,31 +12,42 @@ input,select,button{padding:4px;margin:2px;}
 .btn-del{background:#d9534f;color:#fff;border:none;padding:4px 8px;border-radius:3px;cursor:pointer;}
 .detail-table {font-size:12px;}
 .detail-table th {background:#5a7b9c;}
+.qty-input {width: 60px; text-align: center; padding: 4px;}
 </style></head>
 <body>
 
-<p>当前用户：<b>{{ current_user.username }}</b>（{{ "管理员" if is_admin else "普通用户" }}）
- | <a href="{{ url_for('logout') }}">退出</a>
- {% if is_admin %}
- | <a href="{{ url_for('export_csv') }}">导出全部 CSV</a>
- | <a href="{{ url_for('manage_users') }}">用户管理</a>
- | <a href="{{ url_for('manage_agents') }}">中介管理</a>
- | <a href="{{ url_for('manage_prices') }}">价目管理</a>
- | 注册功能：
-   <form method="post" action="{{ url_for('toggle_registration') }}" style="display:inline;">
-     <button type="submit">{{ "关闭注册" if registration_open else "开启注册" }}</button>
-   </form>
- {% endif %}
-</p>
+<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+    <div>
+        当前用户：<b>{{ current_user.username }}</b>（{{ "管理员" if is_admin else "普通用户" }}）
+        | <a href="{{ url_for('logout') }}">退出</a>
+        | <a href="{{ url_for('fee_list') }}">💰 费用清单明细</a> <!-- 加上这行入口 -->
+        {% if is_admin %}
+        | <a href="{{ url_for('export_csv') }}">导出全部 CSV</a>
+        | <a href="{{ url_for('manage_users') }}">用户管理</a>
+        | <a href="{{ url_for('manage_agents') }}">中介管理</a>
+        | <a href="{{ url_for('manage_prices') }}">价目管理</a>
+        {% endif %}
+    </div>
+    {% if is_admin %}
+    <div style="display:flex; align-items:center; gap:10px;">
+        <span>注册功能：</span>
+        <form method="post" action="{{ url_for('toggle_registration') }}" style="margin:0;">
+            <button type="submit" style="background:#1F4E78;color:#fff;border:none;padding:5px 10px;border-radius:3px;cursor:pointer;">
+                {{ "关闭注册" if registration_open else "开启注册" }}
+            </button>
+        </form>
+    </div>
+    {% endif %}
+</div>
 
 {% with messages = get_flashed_messages(with_categories=true) %}
   {% for cat, msg in messages %}<p class="flash-{{ cat }}">{{ msg }}</p>{% endfor %}
 {% endwith %}
 
-<div style="background:#eef; padding:10px; margin-bottom:20px; border-radius:5px;">
-    <form method="get" action="{{ url_for('dashboard') }}" style="display:inline;">
+<div style="background:#eef; padding:10px; margin-bottom:20px; border-radius:5px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+    <form method="get" action="{{ url_for('dashboard') }}" style="display:flex; align-items:center; margin:0;">
         <b>📅 查看统计表：</b>
-        <select name="month" onchange="this.form.submit()" style="font-size:16px; padding:4px;">
+        <select name="month" onchange="this.form.submit()" style="font-size:16px; padding:4px; margin-right:15px;">
             <option value="all" {% if selected_month == 'all' %}selected{% endif %}>-- 查看全部历史 --</option>
             {% for m in month_options %}
                 <option value="{{ m }}" {% if m == selected_month %}selected{% endif %}>{{ m }}</option>
@@ -44,7 +55,6 @@ input,select,button{padding:4px;margin:2px;}
         </select>
         
         {% if is_admin %}
-        &nbsp;&nbsp;|&nbsp;&nbsp;
         <b>👤 选择用户：</b>
         <select name="user" onchange="this.form.submit()" style="font-size:16px; padding:4px;">
             <option value="all" {% if selected_user == 'all' %}selected{% endif %}>-- 全部用户 --</option>
@@ -56,11 +66,17 @@ input,select,button{padding:4px;margin:2px;}
     </form>
     
     {% if is_admin %}
-    <div style="float:right;">
+    <div style="display:flex; align-items:center; gap:15px;">
+        {% if selected_month != 'all' %}
+        <form method="get" action="{{ url_for('delete_month', month=selected_month) }}" style="margin:0;" onsubmit="return confirm('警告：确定要彻底删除 [{{ selected_month }}] 这个统计表及其所有数据吗？');">
+            <button type="submit" style="background:#d9534f;color:#fff;border:none;padding:5px 10px;border-radius:3px;cursor:pointer;">🗑️ 删除此表</button>
+        </form>
+        {% endif %}
+
         <form method="post" action="{{ url_for('create_new_month') }}" style="margin:0;">
             <b>➕ 创建新表：</b>
             <input type="month" name="new_month" required style="padding:3px;">
-            <button type="submit" style="background:#28a745;color:#fff;border:none;padding:5px 10px;cursor:pointer;">开启新月份统计</button>
+            <button type="submit" style="background:#28a745;color:#fff;border:none;padding:5px 10px;border-radius:3px;cursor:pointer;">开启新月份</button>
         </form>
     </div>
     {% endif %}
@@ -68,6 +84,7 @@ input,select,button{padding:4px;margin:2px;}
 
 <h3>📊 {{ "全部历史数据" if selected_month == "all" else selected_month }} 汇总统计表（{{ "全部用户" if selected_user == "all" else selected_user }}）</h3>
 
+<!-- 【核心需求 3】：表格里价格和合计全部显示出来（0 则不显示） -->
 <table>
     <thead>
         <tr>
@@ -111,37 +128,63 @@ input,select,button{padding:4px;margin:2px;}
     </tfoot>
 </table>
 
+{% if is_admin and selected_user == 'all' %}
+<h3>👥 {{ selected_month }} 各用户独立总计</h3>
+<table style="width:50%;">
+    <tr><th>用户名</th><th>总数量</th><th>总金额</th></tr>
+    {% for uname, sums in user_summary.items() %}
+    <tr>
+        <td>{{ uname }}</td>
+        <td>{{ sums.qty }}</td>
+        <td>{{ sums.amt }}</td>
+    </tr>
+    {% endfor %}
+</table>
+{% endif %}
+
 <hr style="margin:40px 0;">
 
-<h3>📝 数据录入与明细</h3>
-<form method="post" action="{{ url_for('add_record') }}" style="padding:10px;background:#f9f9f9;border:1px solid #ddd;">
-  {% if is_admin %}
-  所属账号：
-  <select name="owner" required>
-    <option value="">-- 选择用户 --</option>
-    {% for u in users %}
-      <option value="{{ u.username }}" {% if u.username == selected_user %}selected{% endif %}>{{ u.username }}</option>
-    {% endfor %}
-  </select>
-  {% endif %}
-  
-  中介：
-  <select name="agent" required>
-    {% for a in all_agents %}<option value="{{ a }}">{{ a }}</option>{% endfor %}
-  </select>
-  类别：
-  <select name="category" required>
-    {% for c in categories %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
-  </select>
-  数量：<input name="quantity" type="number" value="0" size="5" required>
-  {% if is_admin %}价格：<input name="price" type="number" step="0.01" value="0" size="5">{% endif %}
-  备注名称：<input name="note" placeholder="如 客户张三" size="15">
-  <button type="submit" style="background:#1F4E78;color:#fff;border:none;padding:6px 12px;">提交并保存</button>
-</form>
+<!-- 【核心需求 1 & 4】：中介选好，直接一排输入框，填哪个算哪个，不选类别，不填价格备注 -->
+<h3>📝 数据录入</h3>
+<div style="padding:15px; background:#f9f9f9; border:1px solid #ddd; margin-bottom:20px;">
+    <form method="post" action="{{ url_for('add_record') }}">
+        {% if is_admin %}
+        <div style="margin-bottom:15px;">
+            <b>所属账号：</b>
+            <select name="owner" required style="padding:5px;">
+                <option value="">-- 选择用户 --</option>
+                {% for u in users %}
+                <option value="{{ u.username }}" {% if u.username == selected_user %}selected{% endif %}>{{ u.username }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        {% endif %}
+        
+        <div style="margin-bottom:15px;">
+            <b>选择中介：</b>
+            <select name="agent" required style="padding:5px;">
+                {% for a in all_agents %}<option value="{{ a }}">{{ a }}</option>{% endfor %}
+            </select>
+        </div>
+        
+        <div style="display:flex; flex-wrap:wrap; gap:15px; margin-bottom:15px; align-items:center;">
+            {% for c in categories %}
+            <div style="display:flex; align-items:center; background:#fff; padding:8px 12px; border:1px solid #ccc; border-radius:5px;">
+                <span style="font-weight:bold; margin-right:10px; color:#1F4E78;">{{ c }}</span>
+                <!-- 填了才提交，不填默认空 -->
+                <input name="qty_{{ c }}" type="number" placeholder="数量" min="0" style="width:80px; padding:5px;">
+            </div>
+            {% endfor %}
+        </div>
+        
+        <button type="submit" style="background:#1F4E78;color:#fff;border:none;padding:8px 20px;border-radius:3px;cursor:pointer; font-size:15px;">提交并保存</button>
+    </form>
+</div>
 
-<table class="detail-table" style="margin-top:15px;">
+<h3>📋 数据明细列表</h3>
+<table class="detail-table">
 <thead>
-<tr><th>ID</th><th>所属账号</th><th>中介</th><th>类别</th><th>数量</th><th>单价</th><th>合计</th><th>备注</th><th>操作</th></tr>
+<tr><th>ID</th><th>所属账号</th><th>中介</th><th>类别</th><th>数量</th><th>单价</th><th>合计</th><th>操作</th></tr>
 </thead>
 <tbody>
 {% for r in records %}
@@ -150,22 +193,26 @@ input,select,button{padding:4px;margin:2px;}
   <td>{{ r.owner }}</td>
   <td>{{ r.agent }}</td>
   <td>{{ r.category }}</td>
-  <td>{{ r.quantity }}</td>
+  <td>
+    <form method="post" action="{{ url_for('update_qty', rid=r.id) }}" style="display:flex; gap:4px; justify-content:center; margin:0;">
+      <input name="quantity" type="number" value="{{ r.quantity }}" class="qty-input">
+      <button type="submit" style="padding:2px 6px; cursor:pointer; background:#28a745; color:#fff; border:none; border-radius:3px;">改</button>
+    </form>
+  </td>
   <td>
   {% if is_admin %}
-    <form method="post" action="{{ url_for('update_price', rid=r.id) }}" style="display:flex;gap:4px;justify-content:center;">
-      <input name="price" type="number" step="0.01" value="{{ r.price }}" style="width:60px;">
-      <button type="submit">改价</button>
+    <form method="post" action="{{ url_for('update_price', rid=r.id) }}" style="display:flex;gap:4px;justify-content:center;margin:0;">
+      <input name="price" type="number" step="0.01" value="{{ r.price }}" style="width:60px; padding:2px;">
+      <button type="submit" style="padding:2px 5px;">改</button>
     </form>
   {% else %}
     {{ r.price }}
   {% endif %}
   </td>
   <td>{{ r.quantity * r.price }}</td>
-  <td>{{ r.note }}</td>
   <td>
     <a class="btn-edit" href="{{ url_for('edit_record', rid=r.id) }}">编辑</a>
-    <form method="post" action="{{ url_for('delete_record', rid=r.id) }}" style="display:inline;" onsubmit="return confirm('确定删除？')">
+    <form method="post" action="{{ url_for('delete_record', rid=r.id) }}" style="display:inline; margin:0;" onsubmit="return confirm('确定删除？')">
       <button class="btn-del" type="submit">删除</button>
     </form>
   </td>
