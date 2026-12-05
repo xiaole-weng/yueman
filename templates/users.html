@@ -10,26 +10,64 @@ th{background:#1F4E78;color:#fff;}
 .btn-del{background:#d9534f;color:#fff;}
 .flash-success{color:green;} .flash-error{color:red;}
 a{color:#1F4E78;}
+
+/* 新增标签样式 */
+.badge-super { background-color: #FF0000; color: white; padding: 2px 6px; border-radius: 3px; font-size: 12px; margin-left: 5px; font-weight: normal;}
+.badge-admin { background-color: #0070C0; color: white; padding: 2px 6px; border-radius: 3px; font-size: 12px; margin-left: 5px; font-weight: normal;}
+.badge-user { background-color: #999; color: white; padding: 2px 6px; border-radius: 3px; font-size: 12px; margin-left: 5px; font-weight: normal;}
 </style></head>
 <body>
 <p><a href="{{ url_for('dashboard') }}">← 返回数据面板</a></p>
 <h2>用户管理</h2>
+
 {% with messages = get_flashed_messages(with_categories=true) %}
   {% for cat, msg in messages %}<p class="flash-{{ cat }}">{{ msg }}</p>{% endfor %}
 {% endwith %}
+
 <table>
 <tr><th>ID</th><th>用户名</th><th>角色</th><th>记录数</th><th>操作</th></tr>
 {% for u in users %}
 <tr>
   <td>{{ u.id }}</td>
-  <td>{{ u.username }}{% if u.username == current_username %}（当前登录）{% endif %}</td>
-  <td>{{ "管理员" if u.role == "admin" else "普通用户" }}</td>
+  <td>
+    {{ u.username }}
+    {% if u.username == current_username %}（当前登录）{% endif %}
+    <!-- 角色标识 -->
+    {% if u.is_super %}
+        <span class="badge-super">超级管理员</span>
+    {% elif u.role == 'admin' %}
+        <span class="badge-admin">管理员</span>
+    {% else %}
+        <span class="badge-user">普通用户</span>
+    {% endif %}
+  </td>
+  <td>
+    <!-- 角色名称展示 -->
+    {% if u.is_super %}超级管理员{% elif u.role == "admin" %}管理员{% else %}普通用户{% endif %}
+  </td>
   <td>{{ counts.get(u.username, 0) }}</td>
   <td>
-    <a class="btn btn-edit" href="{{ url_for('change_user_password', uid=u.id) }}">修改密码</a>
-    {% if u.username != current_username %}
+    <!-- 角色修改：只有超管能修改，且不能修改超管 -->
+    {% if is_super and not u.is_super %}
+      <form method="post" action="{{ url_for('toggle_user_role', uid=u.id) }}" style="display:inline;">
+        <select name="role" onchange="this.form.submit()" style="padding:4px; border-radius:3px; border:1px solid #ccc;">
+            <option value="user" {% if u.role == 'user' %}selected{% endif %}>普通用户</option>
+            <option value="admin" {% if u.role == 'admin' %}selected{% endif %}>管理员</option>
+        </select>
+      </form>
+    {% else %}
+      <span style="color:#999;">最高权限(不可改)</span>
+    {% endif %}
+
+    <!-- 修改密码：只有超管能操作，且不能改超管的 -->
+    {% if is_super and not u.is_super %}
+      <a class="btn btn-edit" href="{{ url_for('change_user_password', uid=u.id) }}">修改密码</a>
+    {% endif %}
+    
+    <!-- 删除用户：只有超管能操作，且不能删超管 -->
+    {% if is_super and not u.is_super %}
     <form method="post" action="{{ url_for('delete_user', uid=u.id) }}" style="display:inline;"
-          onsubmit="return confirm('确定删除用户 {{ u.username }}？其名下记录也会一并删除。')">
+          onsubmit="return confirm('确定删除用户 {{ u.username }}？其名下所有数据也会一并删除。')">
       <button class="btn btn-del" type="submit">删除用户</button>
     </form>
     {% endif %}
