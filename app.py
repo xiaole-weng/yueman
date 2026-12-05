@@ -2,6 +2,7 @@ import os
 import csv
 import io
 import re
+import calendar
 from functools import wraps
 from datetime import datetime
 from flask import (Flask, render_template, request, redirect, url_for,
@@ -9,7 +10,7 @@ from flask import (Flask, render_template, request, redirect, url_for,
 from flask_login import (LoginManager, login_user, logout_user,
                          login_required, current_user)
 from sqlalchemy import func, text
-from models import db, User, Record, Setting, Agent, PriceRule
+from models import db, User, Record, Setting, Agent, PriceRule, FeeRecord, HeaderSetting, DailyExpense
 
 app = Flask(__name__)
 app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "dev-secret-change-me")
@@ -27,10 +28,19 @@ login_manager.login_view = "login"
 def load_user(user_id):
     return db.session.get(User, int(user_id))
 
+def super_admin_required(f):
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        if not current_user.is_authenticated or not getattr(current_user, 'is_super', False):
+            flash("需要超级管理员权限", "error")
+            return redirect(url_for("dashboard"))
+        return f(*args, **kwargs)
+    return decorated
+
 def admin_required(f):
     @wraps(f)
     def decorated(*args, **kwargs):
-        if not current_user.is_authenticated or current_user.role != "admin":
+        if not current_user.is_authenticated or (current_user.role != "admin" and not getattr(current_user, 'is_super', False)):
             flash("需要管理员权限", "error")
             return redirect(url_for("dashboard"))
         return f(*args, **kwargs)
@@ -45,34 +55,26 @@ DEFAULT_AGENTS = ["星空", "小泪", "小C", "怡丰", "小林", "小蕾", "狂
 def init_db():
     with app.app_context():
         db.create_all()
-        
-        # 【终极修复 1】：强制补全所有缺失的 month 字段，并彻底清理旧表锁
         try:
-            db.session.execute(text("SELECT month FROM records LIMIT 1"))
-        except Exception:
-            db.session.rollback()
-            try:
-                db.session.execute(text("ALTER TABLE records ADD COLUMN month VARCHAR(7)"))
-                db.session.commit()
-            except Exception:
-                db.session.rollback()
-
-        # 【终极修复 2】：把数据库里所有因为早期Bug导致月份为空或 Null 的数据，强行打上标记
-        current_m = datetime.now().strftime("%Y-%m")
-        try:
-            # 把所有无月份的数据强制归类到当前月，防止它们隐身
-            db.session.execute(text(f"UPDATE records SET month = '{current_m}' WHERE month IS NULL OR month = ''"))
+            db.session.execute(text("ALTER TABLE users ADD COLUMN is_super BOOLEAN DEFAULT 0"))
             db.session.commit()
         except Exception:
             db.session.rollback()
 
-        if not User.query.filter_by(username="000").first():
-            admin = User(username="000", role="admin")
+        current_m = datetime.now().strftime("%Y-%m")
+        u = User.query.filter_by(username="000").first()
+        if not u:
+            admin = User(username="000", role="admin", is_super=True)
             admin.set_password("000")
             db.session.add(admin)
+            db.session.commit()
+        else:
+            u.is_super = True
+            u.role = "admin"
+            db.session.commit()
+
         if Setting.get("registration_open") is None:
             Setting.set("registration_open", "0")
-            
         if Setting.get("active_month") is None:
             Setting.set("active_month", current_m)
 
@@ -95,8 +97,7 @@ def login():
             login_user(user)
             return redirect(url_for("dashboard"))
         flash("账号或密码错误", "error")
-    return render_template("login.html",
-                           registration_open=(Setting.get("registration_open", "0") == "1"))
+    return render_template("login.html", registration_open=(Setting.get("registration_open", "0") == "1"))
 
 @app.route("/register", methods=["GET", "POST"])
 def register():
@@ -113,7 +114,7 @@ def register():
         if User.query.filter(func.lower(User.username) == username.lower()).first():
             flash("该用户名已被注册", "error")
             return render_template("register.html")
-        u = User(username=username, role="user")
+        u = User(username=username, role="user", is_super=False)
         u.set_password(password)
         db.session.add(u)
         db.session.commit()
@@ -127,16 +128,6 @@ def logout():
     logout_user()
     return redirect(url_for("login"))
 
-# ================= 增加一个强力的核对页面 =================
-@app.route("/raw_data")
-@login_required
-@admin_required
-def raw_data():
-    # 绕过所有月份过滤，直接查库
-    records = Record.query.order_by(Record.id.desc()).all()
-    return render_template("raw_data.html", records=records)
-# ==========================================================
-
 @app.route("/")
 @login_required
 def dashboard():
@@ -145,10 +136,9 @@ def dashboard():
     
     query = Record.query
     if selected_month != "all":
-        # 强行兼容匹配：只要等于所选月份，或者没有月份
         query = query.filter((Record.month == selected_month) | (Record.month == None) | (Record.month == ""))
         
-    if current_user.role == "admin":
+    if current_user.role == "admin" or current_user.is_super:
         selected_user = request.args.get("user", "all")
         if selected_user != "all":
             query = query.filter_by(owner=selected_user)
@@ -161,12 +151,8 @@ def dashboard():
     records = query.all()
     
     all_months_res = db.session.query(Record.month).distinct().all()
-    month_options = [m[0] for m in all_months_res if m[0]]
-    if active_month not in month_options:
-        month_options.append(active_month)
-    month_options.sort(reverse=True)
-
-    all_agents = [a.name for a in Agent.query.order_by(Agent.id).all()]
+    month_options = sorted(list(set([m[0] for m in all_months_res if m[0]] + [active_month])), reverse=True)
+    all_agents = [a.name for a in Agent.query.order_by(Agent.id.asc()).all()]
     categories = CATEGORIES
 
     summary = {a: {c: {'qty': 0, 'amt': 0} for c in categories} for a in all_agents}
@@ -175,7 +161,7 @@ def dashboard():
     grand_total = {'qty': 0, 'amt': 0}
     user_summary = {}
     
-    if current_user.role == "admin" and selected_user == "all":
+    if (current_user.role == "admin" or current_user.is_super) and selected_user == "all":
         for u in users:
             user_summary[u.username] = {'qty': 0, 'amt': 0}
 
@@ -202,121 +188,66 @@ def dashboard():
         grand_total['qty'] += qty
         grand_total['amt'] += amt
 
-        if current_user.role == "admin" and selected_user == "all":
+        if (current_user.role == "admin" or current_user.is_super) and selected_user == "all":
             if r.owner in user_summary:
                 user_summary[r.owner]['qty'] += qty
                 user_summary[r.owner]['amt'] += amt
-        elif current_user.role != "admin":
+        else:
             if current_user.username not in user_summary:
                 user_summary[current_user.username] = {'qty': 0, 'amt': 0}
             user_summary[current_user.username]['qty'] += qty
             user_summary[current_user.username]['amt'] += amt
 
     return render_template("dashboard.html", 
-                           records=records,
-                           is_admin=(current_user.role == "admin"),
-                           users=users,
-                           selected_user=selected_user,
-                           selected_month=selected_month,
-                           active_month=active_month,
-                           month_options=month_options,
-                           all_agents=all_agents,
-                           categories=categories,
-                           summary=summary,
-                           agent_totals=agent_totals,
-                           category_totals=category_totals,
-                           grand_total=grand_total,
-                           user_summary=user_summary,
+                           records=records, is_admin=(current_user.role == "admin" or current_user.is_super), 
+                           users=users, selected_user=selected_user, selected_month=selected_month, active_month=active_month,
+                           month_options=month_options, all_agents=all_agents, categories=categories,
+                           summary=summary, agent_totals=agent_totals, category_totals=category_totals,
+                           grand_total=grand_total, user_summary=user_summary,
                            registration_open=(Setting.get("registration_open", "0") == "1"))
-
-@app.route("/admin/new-month", methods=["POST"])
-@login_required
-@admin_required
-def create_new_month():
-    new_month = request.form.get("new_month", "").strip()
-    if not re.match(r"^\d{4}-\d{2}$", new_month):
-        flash("月份格式错误", "error")
-    else:
-        Setting.set("active_month", new_month)
-        flash(f"成功切换到新表：{new_month}", "success")
-    return redirect(url_for("dashboard", month=new_month))
 
 @app.route("/record/add", methods=["POST"])
 @login_required
 def add_record():
-    if current_user.role == "admin":
-        owner = request.form.get("owner")
-        if not owner or not User.query.filter_by(username=owner).first():
-            flash("无效账号", "error")
-            return redirect(url_for("dashboard"))
-        price = float(request.form.get("price") or 0)
+    if current_user.role == "admin" or current_user.is_super:
+        owner = request.form.get("owner") or current_user.username
     else:
         owner = current_user.username
-        price = None
-        
     agent = request.form.get("agent", "").strip()
-    category = request.form.get("category", "").strip()
-    quantity = int(request.form.get("quantity") or 0)
-    note = request.form.get("note", "").strip()
-    
     active_month = Setting.get("active_month", datetime.now().strftime("%Y-%m"))
-
-    if not agent or not category:
-        flash("中介和类别不能为空", "error")
-        return redirect(url_for("dashboard"))
-        
-    if current_user.role != "admin":
-        rule = PriceRule.query.filter_by(agent=agent, category=category).first()
-        price = rule.price if rule else 0
-        
-    rec = Record(owner=owner, agent=agent, category=category,
-                 quantity=quantity, price=price or 0, note=note, month=active_month)
-    db.session.add(rec)
+    
+    saved_count = 0
+    for cat in CATEGORIES:
+        qty_str = request.form.get(f"qty_{cat}")
+        if qty_str and int(qty_str) > 0:
+            qty = int(qty_str)
+            rule = PriceRule.query.filter_by(agent=agent, category=cat).first()
+            price = rule.price if rule else 0
+            db.session.add(Record(owner=owner, agent=agent, category=cat, quantity=qty, price=price, month=active_month))
+            saved_count += 1
     db.session.commit()
-    flash(f"数据已保存至 {active_month}", "success")
+    flash("保存成功", "success")
     return redirect(url_for("dashboard"))
 
-@app.route("/record/<int:rid>/edit", methods=["GET", "POST"])
+@app.route("/record/update_qty/<int:rid>", methods=["POST"])
 @login_required
-def edit_record(rid):
+def update_qty(rid):
     rec = Record.query.get_or_404(rid)
-    if current_user.role != "admin" and rec.owner != current_user.username:
-        flash("无权编辑", "error")
-        return redirect(url_for("dashboard"))
-        
-    if request.method == "POST":
-        if current_user.role == "admin":
-            new_owner = request.form.get("owner", rec.owner)
-            if User.query.filter_by(username=new_owner).first():
-                rec.owner = new_owner
-            rec.agent = request.form.get("agent", rec.agent)
-            rec.price = float(request.form.get("price") or 0)
-            
-        rec.category = request.form.get("category", rec.category)
-        rec.quantity = int(request.form.get("quantity") or 0)
-        rec.note = request.form.get("note", "").strip()
-        db.session.commit()
-        flash("更新成功", "success")
-        return redirect(url_for("dashboard", month=rec.month or "all"))
-        
-    users = User.query.order_by(User.id).all() if current_user.role == "admin" else [current_user]
-    all_agents = Agent.query.order_by(Agent.name).all()
-    return render_template("edit.html", record=rec, users=users,
-                           is_admin=(current_user.role == "admin"),
-                           all_agents=all_agents)
+    if current_user.role != "admin" and not current_user.is_super and rec.owner != current_user.username:
+        return "无权限", 403
+    rec.quantity = int(request.form.get("quantity") or 0)
+    db.session.commit()
+    return redirect(url_for("dashboard"))
 
 @app.route("/record/<int:rid>/delete", methods=["POST"])
 @login_required
 def delete_record(rid):
     rec = Record.query.get_or_404(rid)
-    if current_user.role != "admin" and rec.owner != current_user.username:
-        flash("无权删除", "error")
-        return redirect(url_for("dashboard"))
-    month = rec.month or "all"
+    if current_user.role != "admin" and not current_user.is_super and rec.owner != current_user.username:
+        return "无权限", 403
     db.session.delete(rec)
     db.session.commit()
-    flash("记录已删除", "success")
-    return redirect(url_for("dashboard", month=month))
+    return redirect(url_for("dashboard"))
 
 @app.route("/record/<int:rid>/price", methods=["POST"])
 @login_required
@@ -325,8 +256,22 @@ def update_price(rid):
     rec = Record.query.get_or_404(rid)
     rec.price = float(request.form.get("price") or 0)
     db.session.commit()
-    flash("价格已更新", "success")
-    return redirect(url_for("dashboard", month=rec.month or "all"))
+    return redirect(url_for("dashboard"))
+
+@app.route("/admin/new-month", methods=["POST"])
+@login_required
+@admin_required
+def create_new_month():
+    Setting.set("active_month", request.form.get("new_month"))
+    return redirect(url_for("dashboard"))
+
+@app.route("/admin/delete-month/<month>")
+@login_required
+@admin_required
+def delete_month(month):
+    Record.query.filter_by(month=month).delete()
+    db.session.commit()
+    return redirect(url_for("dashboard"))
 
 @app.route("/agents", methods=["GET", "POST"])
 @login_required
@@ -337,39 +282,25 @@ def manage_agents():
         if name and not Agent.query.filter_by(name=name).first():
             db.session.add(Agent(name=name))
             db.session.commit()
-            flash("中介已添加", "success")
-        else:
-            flash("中介名为空或已存在", "error")
         return redirect(url_for("manage_agents"))
-    agents = Agent.query.order_by(Agent.name).all()
-    return render_template("agents.html", agents=agents)
+    return render_template("agents.html", agents=Agent.query.order_by(Agent.id.asc()).all())
 
-# 【终极修复 3】：用 DELETE 路由强行清空关联，并绕过一切拦截
-@app.route("/agents/delete/<int:aid>", methods=["POST", "GET"])
+@app.route("/agents/force_delete/<int:aid>", methods=["POST", "GET"])
 @login_required
 @admin_required
 def force_delete_agent(aid):
     a = Agent.query.get_or_404(aid)
-    agent_name = a.name
-    try:
-        # 1. 直接物理斩断价格表关联
-        PriceRule.query.filter_by(agent=agent_name).delete()
-        # 2. 把历史上填过该中介的所有明细，强行把名字改掉（这样它们就彻底解绑了，中介表才能删）
-        Record.query.filter_by(agent=agent_name).update({"agent": f"已删除_{agent_name}"})
-        # 3. 删掉中介本身
-        db.session.delete(a)
-        db.session.commit()
-        flash(f"中介【{agent_name}】已彻底拔除！", "success")
-    except Exception as e:
-        db.session.rollback()
-        flash(f"删除报错：{str(e)}", "error")
+    PriceRule.query.filter_by(agent=a.name).delete()
+    Record.query.filter_by(agent=a.name).update({"agent": f"已删除_{a.name}"})
+    db.session.delete(a)
+    db.session.commit()
     return redirect(url_for("manage_agents"))
 
 @app.route("/prices", methods=["GET", "POST"])
 @login_required
 @admin_required
 def manage_prices():
-    agents = Agent.query.order_by(Agent.name).all()
+    agents = Agent.query.order_by(Agent.id.asc()).all()
     if request.method == "POST":
         agent = request.form.get("agent")
         category = request.form.get("category")
@@ -380,11 +311,24 @@ def manage_prices():
         else:
             db.session.add(PriceRule(agent=agent, category=category, price=price))
         db.session.commit()
-        flash("价目已更新", "success")
         return redirect(url_for("manage_prices"))
     rules = {(r.agent, r.category): r.price for r in PriceRule.query.all()}
-    return render_template("prices.html", agents=agents,
-                           categories=CATEGORIES, rules=rules)
+    return render_template("prices.html", agents=agents, categories=CATEGORIES, rules=rules)
+
+@app.route("/prices/sync", methods=["POST"])
+@login_required
+@admin_required
+def sync_prices():
+    category = request.form.get("sync_category")
+    price = float(request.form.get("sync_price") or 0)
+    for a in Agent.query.all():
+        rule = PriceRule.query.filter_by(agent=a.name, category=category).first()
+        if rule:
+            rule.price = price
+        else:
+            db.session.add(PriceRule(agent=a.name, category=category, price=price))
+    db.session.commit()
+    return redirect(url_for("manage_prices"))
 
 @app.route("/admin/users")
 @login_required
@@ -392,37 +336,42 @@ def manage_prices():
 def manage_users():
     users = User.query.order_by(User.id).all()
     counts = {u.username: Record.query.filter_by(owner=u.username).count() for u in users}
-    return render_template("users.html", users=users, counts=counts,
-                           current_username=current_user.username)
+    return render_template("users.html", users=users, counts=counts, current_username=current_user.username, is_super=current_user.is_super)
 
 @app.route("/admin/users/<int:uid>/delete", methods=["POST"])
 @login_required
-@admin_required
+@super_admin_required
 def delete_user(uid):
     user = User.query.get_or_404(uid)
-    if user.username == current_user.username:
-        flash("不能删自己", "error")
-        return redirect(url_for("manage_users"))
-    Record.query.filter_by(owner=user.username).delete()
-    db.session.delete(user)
-    db.session.commit()
-    flash(f"已删除用户 {user.username}", "success")
+    if user.username != current_user.username and not user.is_super:
+        Record.query.filter_by(owner=user.username).delete()
+        FeeRecord.query.filter_by(owner=user.username).delete()
+        DailyExpense.query.filter_by(owner=user.username).delete()
+        db.session.delete(user)
+        db.session.commit()
+    return redirect(url_for("manage_users"))
+
+@app.route("/admin/users/<int:uid>/role", methods=["POST"])
+@login_required
+@super_admin_required
+def toggle_user_role(uid):
+    user = User.query.get_or_404(uid)
+    if user.username != current_user.username and not user.is_super:
+        role = request.form.get("role")
+        if role in ["admin", "user"]:
+            user.role = role
+            db.session.commit()
     return redirect(url_for("manage_users"))
 
 @app.route("/admin/users/<int:uid>/password", methods=["GET", "POST"])
 @login_required
-@admin_required
+@super_admin_required
 def change_user_password(uid):
     user = User.query.get_or_404(uid)
     if request.method == "POST":
-        new_password = request.form.get("new_password", "")
-        if new_password == "":
-            flash("密码不能为空", "error")
-        else:
-            user.set_password(new_password)
-            db.session.commit()
-            flash(f"已修改密码", "success")
-            return redirect(url_for("manage_users"))
+        user.set_password(request.form.get("new_password", ""))
+        db.session.commit()
+        return redirect(url_for("manage_users"))
     return render_template("change_password.html", user=user)
 
 @app.route("/admin/toggle-registration", methods=["POST"])
@@ -431,7 +380,6 @@ def change_user_password(uid):
 def toggle_registration():
     current = Setting.get("registration_open", "0")
     Setting.set("registration_open", "0" if current == "1" else "1")
-    flash("注册状态已改变", "success")
     return redirect(url_for("dashboard"))
 
 @app.route("/export")
@@ -448,6 +396,217 @@ def export_csv():
     output.seek(0)
     return Response(output.getvalue(), mimetype="text/csv",
                     headers={"Content-Disposition": "attachment; filename=monthly_data.csv"})
+
+# ================= 费用清单明细业务 =================
+@app.route("/fee_list")
+@login_required
+def fee_list():
+    now = datetime.now()
+    current_year = int(request.args.get("year", now.year))
+    current_month = int(request.args.get("month", now.month))
+    month_str = f"{current_year}-{current_month:02d}"
+    _, days_in_month = calendar.monthrange(current_year, current_month)
+
+    if current_user.role == "admin" or current_user.is_super:
+        selected_user = request.args.get("user", "all")
+        users = User.query.all()
+        if selected_user == "all":
+            setting_owner = current_user.username
+            records = FeeRecord.query.filter(FeeRecord.date.like(f"{month_str}%"), FeeRecord.owner == setting_owner).all()
+            daily_expenses = DailyExpense.query.filter_by(month_str=month_str, owner=setting_owner).all()
+        else:
+            records = FeeRecord.query.filter(FeeRecord.date.like(f"{month_str}%"), FeeRecord.owner == selected_user).all()
+            daily_expenses = DailyExpense.query.filter_by(month_str=month_str, owner=selected_user).all()
+            setting_owner = selected_user
+    else:
+        selected_user = current_user.username
+        setting_owner = current_user.username
+        users = [current_user]
+        records = FeeRecord.query.filter(FeeRecord.date.like(f"{month_str}%"), FeeRecord.owner == current_user.username).all()
+        daily_expenses = DailyExpense.query.filter_by(month_str=month_str, owner=current_user.username).all()
+
+    record_dict = {r.date: r for r in records}
+    daily_dict = {r.row_index: r for r in daily_expenses}
+    headers_config = {h.key: h for h in HeaderSetting.query.all()}
+
+    global_last_principal = Setting.get(f"global_last_principal_{setting_owner}_{month_str}", "")
+    global_last_hand = Setting.get(f"global_last_hand_{setting_owner}_{month_str}", "")
+    month_remark = Setting.get(f"month_remark_{setting_owner}_{month_str}", "")
+
+    return render_template("fee_list.html",
+                           is_admin=(current_user.role == "admin" or current_user.is_super),
+                           is_super=current_user.is_super,
+                           users=users,
+                           selected_user=selected_user,
+                           year=current_year,
+                           month=current_month,
+                           month_str=month_str,
+                           days_in_month=days_in_month,
+                           record_dict=record_dict,
+                           daily_dict=daily_dict,
+                           config=headers_config,
+                           global_last_principal=global_last_principal,
+                           global_last_hand=global_last_hand,
+                           month_remark=month_remark)
+
+@app.route("/fee_list/save_header", methods=["POST"])
+@login_required
+@admin_required
+def save_header():
+    key = request.form.get("key")
+    text = request.form.get("text", "").strip()
+    color = request.form.get("color")
+    bg_color = request.form.get("bg_color")
+    
+    h = HeaderSetting.query.get(key)
+    if not h:
+        h = HeaderSetting(key=key)
+        db.session.add(h)
+    h.text = text if text else None
+    h.color = color
+    h.bg_color = bg_color
+    db.session.commit()
+    flash("表头样式已更新", "success")
+    return redirect(url_for("fee_list"))
+
+@app.route("/fee_list/save_globals", methods=["POST"])
+@login_required
+def save_globals():
+    data = request.json
+    owner = data.get("owner")
+    month_str = data.get("month_str")
+    gp = data.get("global_last_principal", "")
+    gh = data.get("global_last_hand", "")
+    
+    if not current_user.is_super and owner != current_user.username:
+        return jsonify({"status": "error", "msg": "无权限修改"}), 403
+    
+    Setting.set(f"global_last_principal_{owner}_{month_str}", gp)
+    Setting.set(f"global_last_hand_{owner}_{month_str}", gh)
+    return jsonify({"status": "success"})
+
+# 新增：保存备注
+@app.route("/fee_list/save_remark", methods=["POST"])
+@login_required
+def save_remark():
+    owner = request.form.get("owner")
+    month_str = request.form.get("month_str")
+    remark = request.form.get("remark", "")
+    
+    if not current_user.is_super and owner != current_user.username:
+        flash("无权限修改", "error")
+        return redirect(url_for("fee_list", year=month_str[:4], month=int(month_str[5:7]), user=owner))
+        
+    Setting.set(f"month_remark_{owner}_{month_str}", remark)
+    flash("备注已保存", "success")
+    return redirect(url_for("fee_list", year=month_str[:4], month=int(month_str[5:7]), user=owner))
+
+@app.route("/fee_list/save", methods=["POST"])
+@login_required
+def save_fee():
+    date = request.form.get("date")
+    owner = request.form.get("owner")
+    
+    if not current_user.is_super and owner != current_user.username:
+        flash("无权限修改其他用户的数据！", "error")
+        return redirect(url_for("fee_list", year=date[:4], month=int(date[5:7]), user=owner))
+    
+    rec = FeeRecord.query.filter_by(owner=owner, date=date).first()
+    if not rec:
+        rec = FeeRecord(owner=owner, date=date)
+        db.session.add(rec)
+
+    def parse_f(v):
+        if not v or v.strip() == "": return None
+        try: return float(v)
+        except: return None
+
+    rec.last_month_total_principal = parse_f(request.form.get("last_month_total_principal"))
+    rec.last_month_hand = parse_f(request.form.get("last_month_hand"))
+    
+    rec.total_principal = parse_f(request.form.get("total_principal"))
+    rec.daily_principal = parse_f(request.form.get("daily_principal"))
+    rec.daily_commission = parse_f(request.form.get("daily_commission"))
+    rec.daily_sublet = parse_f(request.form.get("daily_sublet"))
+    rec.daily_expense = parse_f(request.form.get("daily_expense"))
+    rec.daily_overdue = parse_f(request.form.get("daily_overdue"))
+    rec.daily_income = parse_f(request.form.get("daily_income"))
+    rec.daily_profit = parse_f(request.form.get("daily_profit"))
+    rec.remark = request.form.get("remark", "")
+
+    db.session.commit()
+    flash("数据已保存", "success")
+    return redirect(url_for("fee_list", year=date[:4], month=int(date[5:7]), user=owner))
+
+@app.route("/fee_list/clear_fee/<string:date>/<string:owner>", methods=["POST"])
+@login_required
+def clear_fee(date, owner):
+    if not current_user.is_super and owner != current_user.username:
+        flash("无权限清除", "error")
+        return redirect(url_for("fee_list", year=date[:4], month=int(date[5:7]), user=owner))
+        
+    rec = FeeRecord.query.filter_by(owner=owner, date=date).first()
+    if rec:
+        db.session.delete(rec)
+        db.session.commit()
+    flash("已清空该日数据", "success")
+    return redirect(url_for("fee_list", year=date[:4], month=int(date[5:7]), user=owner))
+
+@app.route("/fee_list/delete_fee/<string:date>/<string:owner>", methods=["POST"])
+@login_required
+def delete_fee(date, owner):
+    if not current_user.is_super and owner != current_user.username:
+        flash("无权限删除", "error")
+        return redirect(url_for("fee_list", year=date[:4], month=int(date[5:7])))
+        
+    rec = FeeRecord.query.filter_by(owner=owner, date=date).first()
+    if rec:
+        db.session.delete(rec)
+        db.session.commit()
+    flash("已删除该项记录", "success")
+    return redirect(url_for("fee_list", year=date[:4], month=int(date[5:7]), user=owner))
+
+@app.route("/fee_list/delete_month/<int:year>/<int:month>/<string:owner>", methods=["POST"])
+@login_required
+def delete_month_fee(year, month, owner):
+    if not current_user.is_super and owner != current_user.username:
+        flash("无权限删除该用户数据", "error")
+        return redirect(url_for("fee_list"))
+        
+    month_str = f"{year}-{month:02d}"
+    FeeRecord.query.filter(FeeRecord.owner == owner, FeeRecord.date.like(f"{month_str}%")).delete(synchronize_session=False)
+    DailyExpense.query.filter_by(owner=owner, month_str=month_str).delete(synchronize_session=False)
+    db.session.commit()
+    
+    flash(f"已清空 {owner} 在 {month_str} 的所有数据", "success")
+    return redirect(url_for("fee_list", year=year, month=month, user=owner))
+
+@app.route("/fee_list/save_daily", methods=["POST"])
+@login_required
+def save_daily():
+    data = request.json
+    owner = data.get("owner")
+    month_str = data.get("month_str")
+    rows = data.get("rows", [])
+
+    if not current_user.is_super and owner != current_user.username:
+        return jsonify({"status": "error", "msg": "无权限修改"}), 403
+
+    for r in rows:
+        row_idx = r.get("row_index")
+        rec = DailyExpense.query.filter_by(owner=owner, month_str=month_str, row_index=row_idx).first()
+        if not rec:
+            rec = DailyExpense(owner=owner, month_str=month_str, row_index=row_idx)
+            db.session.add(rec)
+        rec.date_text = r.get("date_text", "")
+        rec.note = r.get("note", "")
+        try:
+            rec.amount = float(r.get("amount")) if r.get("amount") else None
+        except:
+            rec.amount = None
+            
+    db.session.commit()
+    return jsonify({"status": "success"})
 
 init_db()
 
