@@ -12,9 +12,14 @@ class User(UserMixin, db.Model):
     password_hash = db.Column(db.String(256), nullable=False)
     role = db.Column(db.String(20), default="user") # "admin" 或 "user"
     is_super = db.Column(db.Boolean, default=False) # 是否超级管理员
+    failed_attempts = db.Column(db.Integer, default=0) # 记录连续输错次数
+    is_locked = db.Column(db.Boolean, default=False)   # 是否被锁定
 
     def set_password(self, password):
         self.password_hash = generate_password_hash(password)
+        # 重设密码时，顺便重置密码错误次数和解锁
+        self.failed_attempts = 0
+        self.is_locked = False
 
     def check_password(self, password):
         return check_password_hash(self.password_hash, password)
