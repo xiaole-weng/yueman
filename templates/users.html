@@ -8,6 +8,8 @@ th{background:#1F4E78;color:#fff;}
 .btn{padding:5px 10px;margin:2px;text-decoration:none;font-size:13px;border-radius:3px;display:inline-block;border:none;cursor:pointer;}
 .btn-edit{background:#f0ad4e;color:#fff;}
 .btn-del{background:#d9534f;color:#fff;}
+.btn-admin{background:#28a745;color:#fff;}
+.btn-unlock{background:#00B050;color:#fff;}
 .flash-success{color:green;} .flash-error{color:red;}
 a{color:#1F4E78;}
 
@@ -15,6 +17,7 @@ a{color:#1F4E78;}
 .badge-super { background-color: #FF0000; color: white; padding: 2px 6px; border-radius: 3px; font-size: 12px; margin-left: 5px; font-weight: normal;}
 .badge-admin { background-color: #0070C0; color: white; padding: 2px 6px; border-radius: 3px; font-size: 12px; margin-left: 5px; font-weight: normal;}
 .badge-user { background-color: #999; color: white; padding: 2px 6px; border-radius: 3px; font-size: 12px; margin-left: 5px; font-weight: normal;}
+.badge-locked { background-color: #d9534f; color: white; padding: 2px 6px; border-radius: 3px; font-size: 12px; margin-left: 5px; font-weight: normal;}
 </style></head>
 <body>
 <p><a href="{{ url_for('dashboard') }}">← 返回数据面板</a></p>
@@ -40,6 +43,11 @@ a{color:#1F4E78;}
     {% else %}
         <span class="badge-user">普通用户</span>
     {% endif %}
+    
+    <!-- 锁定状态标识 -->
+    {% if u.is_locked %}
+        <span class="badge-locked">已锁定</span>
+    {% endif %}
   </td>
   <td>
     <!-- 角色名称展示 -->
@@ -47,6 +55,13 @@ a{color:#1F4E78;}
   </td>
   <td>{{ counts.get(u.username, 0) }}</td>
   <td>
+    <!-- 解锁按钮：只有超管能操作，且用户被锁定时显示 -->
+    {% if is_super and u.is_locked %}
+      <form method="post" action="{{ url_for('unlock_user', uid=u.id) }}" style="display:inline;">
+        <button type="submit" class="btn btn-unlock">解锁账号</button>
+      </form>
+    {% endif %}
+
     <!-- 角色修改：只有超管能修改，且不能修改超管 -->
     {% if is_super and not u.is_super %}
       <form method="post" action="{{ url_for('toggle_user_role', uid=u.id) }}" style="display:inline;">
@@ -56,7 +71,7 @@ a{color:#1F4E78;}
         </select>
       </form>
     {% else %}
-      <span style="color:#999;">最高权限(不可改)</span>
+      {% if u.is_super %}<span style="color:#999;">最高权限(不可改)</span>{% endif %}
     {% endif %}
 
     <!-- 修改密码：只有超管能操作，且不能改超管的 -->
