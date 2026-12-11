@@ -55,11 +55,37 @@ DEFAULT_AGENTS = ["星空", "小泪", "小C", "怡丰", "小林", "小蕾", "狂
 def init_db():
     with app.app_context():
         db.create_all()
+        
+        # 自动检测并升级老数据库，添加 is_super, failed_attempts, is_locked
         try:
-            db.session.execute(text("ALTER TABLE users ADD COLUMN is_super BOOLEAN DEFAULT 0"))
-            db.session.commit()
+            db.session.execute(text("SELECT is_super FROM users LIMIT 1"))
         except Exception:
             db.session.rollback()
+            try:
+                db.session.execute(text("ALTER TABLE users ADD COLUMN is_super BOOLEAN DEFAULT 0"))
+                db.session.commit()
+            except Exception:
+                db.session.rollback()
+
+        try:
+            db.session.execute(text("SELECT failed_attempts FROM users LIMIT 1"))
+        except Exception:
+            db.session.rollback()
+            try:
+                db.session.execute(text("ALTER TABLE users ADD COLUMN failed_attempts INTEGER DEFAULT 0"))
+                db.session.commit()
+            except Exception:
+                db.session.rollback()
+
+        try:
+            db.session.execute(text("SELECT is_locked FROM users LIMIT 1"))
+        except Exception:
+            db.session.rollback()
+            try:
+                db.session.execute(text("ALTER TABLE users ADD COLUMN is_locked BOOLEAN DEFAULT 0"))
+                db.session.commit()
+            except Exception:
+                db.session.rollback()
 
         current_m = datetime.now().strftime("%Y-%m")
         u = User.query.filter_by(username="000").first()
@@ -93,10 +119,31 @@ def login():
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
         user = User.query.filter_by(username=username).first()
-        if user and user.check_password(password):
-            login_user(user)
-            return redirect(url_for("dashboard"))
-        flash("账号或密码错误", "error")
+        
+        if user:
+            if user.is_locked:
+                flash("该账号因多次密码错误已被锁定，请联系超级管理员解锁。", "error")
+                return render_template("login.html", registration_open=(Setting.get("registration_open", "0") == "1"))
+                
+            if user.check_password(password):
+                # 登录成功，重置错误次数
+                user.failed_attempts = 0
+                db.session.commit()
+                login_user(user)
+                return redirect(url_for("dashboard"))
+            else:
+                # 登录失败，增加错误次数
+                user.failed_attempts += 1
+                if user.failed_attempts >= 3:
+                    user.is_locked = True
+                    db.session.commit()
+                    flash("您已连续输错3次密码，账号已被锁定！请联系超级管理员解锁。", "error")
+                else:
+                    db.session.commit()
+                    flash(f"账号或密码错误，您还有 {3 - user.failed_attempts} 次机会。", "error")
+        else:
+            flash("账号或密码错误", "error")
+            
     return render_template("login.html", registration_open=(Setting.get("registration_open", "0") == "1"))
 
 @app.route("/register", methods=["GET", "POST"])
@@ -374,6 +421,18 @@ def change_user_password(uid):
         return redirect(url_for("manage_users"))
     return render_template("change_password.html", user=user)
 
+# 新增：超级管理员解锁账号路由
+@app.route("/admin/users/<int:uid>/unlock", methods=["POST"])
+@login_required
+@super_admin_required
+def unlock_user(uid):
+    user = User.query.get_or_404(uid)
+    user.is_locked = False
+    user.failed_attempts = 0
+    db.session.commit()
+    flash(f"用户 {user.username} 已成功解锁并重置错误次数。", "success")
+    return redirect(url_for("manage_users"))
+
 @app.route("/admin/toggle-registration", methods=["POST"])
 @login_required
 @admin_required
@@ -485,7 +544,6 @@ def save_globals():
     Setting.set(f"global_last_hand_{owner}_{month_str}", gh)
     return jsonify({"status": "success"})
 
-# 新增：保存备注
 @app.route("/fee_list/save_remark", methods=["POST"])
 @login_required
 def save_remark():
